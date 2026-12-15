@@ -1,3 +1,13 @@
+# 1.3.1
+
+## Added
+
+ADDED QueryDSL take-all directives for the value position of a join: `{:key :*}` returns everything under the key and runs every resolver inside (the result of a resolver is not walked further); `{:key :*!}` returns the value as is, with no traversal (only the value itself is run if it is a resolver). Both also work as strings (`"*"`, `"*!"`) and as the whole `:QueryExpression`.
+
+## Fixed
+
+FIXED `query-dsl/resolve-fn` no longer passes its result through `commando/execute`: the function returns plain data, so a result containing commands (e.g. `{:commando/from [...]}`) is returned as is, and a result with `:status :ok` is not unwrapped to `:instruction`.
+
 # 1.3.0
 
 ## Added
