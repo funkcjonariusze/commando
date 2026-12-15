@@ -236,11 +236,8 @@
     (if (= :ok (:status result)) (:instruction result) result)))
 
 (defn ^:private run-resolve-fn [resolver_data KeyProperties]
-  (let [{:keys [_default-value fn-resolver]} resolver_data
-        result (commando/execute
-                 (commando-utils/command-map-spec-registry)
-                 (fn-resolver KeyProperties))]
-    (if (= :ok (:status result)) (:instruction result) result)))
+  (let [{:keys [_default-value fn-resolver]} resolver_data]
+    (fn-resolver KeyProperties)))
 
 (defn ^:private trying-to-resolve [resolver QueryExpression QueryExpressionKeyProperties ->query-run internal-keys]
   (if (resolver? resolver)
