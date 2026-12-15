@@ -16,6 +16,7 @@ Its primary purpose is to provide a way to:
 - [Workaround](#workaround)
 - [Lazy Resolution](#lazy-resolution)
   - [Lazy Resolution Examples](#lazy-resolution-examples) 
+- [Take-all Directives](#take-all-directives)
 - [Parameterization and Overriding](#parameterization-and-overriding)
   - [Parametrization Examples](#parametrization-examples)
 - [Real-World Example](#real-world-example)
@@ -99,7 +100,7 @@ A resolver object that holds:
 
 There are several types of resolver constructors:
 
-- `query-dsl/resolve-fn`: Lazily runs an arbitrary function.
+- `query-dsl/resolve-fn`: Lazily runs an arbitrary function. It must return plain **data**: Commando does not execute its result, so the function can safely return maps that look like commands (e.g. `{:commando/from [...]}`) and they will reach the client untouched.
 
 - `query-dsl/resolve-instruction`: Lazily runs any Commando instruction (e.g., a mutation/fn/macro/from ... any).
 
@@ -303,6 +304,38 @@ The same applies to `resolve-instruction-qe`. Here, we trigger a nested, recursi
 ```
 
 This recursive/nested resolution is the key to building relationships between your data.
+
+
+## Take-all Directives
+
+A sub-query normally lists the keys you want. When you want _everything_ under a key, put a directive in the value position instead of a vector:
+
+- `:*` (or `"*"`) - return everything under the key. **Every resolver inside is run** (on any depth) and replaced by its result. The result of a resolver is plain data and is not walked further.
+
+- `:*!` (or `"*!"`) - return the value **as is**, with no traversal. Only the value itself is run if it is a resolver; resolvers nested inside stay resolver objects, so use it for plain data.
+
+```clojure
+(execute-with-registry
+  {:commando/resolve :test-instruction-qe
+   :x 20
+   :QueryExpression
+   [{:map :*}                    ;; the whole :map, no projection
+    {[:resolve-fn {:x 5}] :*}]}) ;; run the resolver with params, take its whole result
+;; =>
+;; {:map {:a {:b {:c 20} :d {:c 20 :f 20}}}
+;;  :resolve-fn {:a {:b {:c 5} :d {:c 5 :f 5}}}}
+```
+
+`:*` can also be the whole QueryExpression: `:QueryExpression :*`.
+
+Because `resolve-fn` returns data only, a result such as `{:commando/from [:x]}` is returned as is by both directives.
+
+Notes:
+
+- The directive is only valid as a value of a join `{:key :*}`. `[:*]` is not a directive, it requests a key named `:*`.
+- It is not the EQL `*`: it does not mean "all keys of this level" but "everything below this key".
+- It returns data without filtering, so do not expose it to untrusted clients if the data contains fields that must stay hidden.
+- A key absent in the data still gives `{:status :failed ...}`, even with a directive.
 
 
 ## Parameterization and Overriding
