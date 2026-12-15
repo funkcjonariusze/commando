@@ -333,7 +333,7 @@
              :resolve-fn
              :resolve-instruction
              :resolve-instruction-qe
-             {:resolve-fn-data-only [:commando/from]}]})))
+             {:resolve-fn-data-only :*}]})))
       "Returns defaults for queried data.")
 
     (is
@@ -610,3 +610,33 @@
              :data {:error "no reason"}}
             (-> error :error helpers/remove-stacktrace (dissoc :class)))))
       "throwed Exception inside of internal resolver by key `:resolve-instruction-with-error` resolver catched as a normal status-map exception")))
+
+(deftest query-expression-take-all-test
+  (testing ":* and :*! in value position return everything inside"
+    (is (= {:a 1 :b {:x 1 :y {:z 2}}}
+          (command-query-dsl/->query-run
+            {:a 1 :b {:x 1 :y {:z 2}} :c 3}
+            [:a {:b :*!}])))
+    (is (= {:a 1 :b {:x 1 :y {:z 2}}}
+          (command-query-dsl/->query-run
+            {:a 1 :b {:x 1 :y {:z 2}} :c 3}
+            [:a {:b :*}]))))
+  (testing "string forms and key properties"
+    (is (= {"b" {"x" 1}} (command-query-dsl/->query-run {"b" {"x" 1} "c" 2} [{"b" "*"}])))
+    (is (= {"b" {"x" 1}} (command-query-dsl/->query-run {"b" {"x" 1} "c" 2} [{"b" "*!"}])))
+    (is (= {:b [{:x 1}]} (command-query-dsl/->query-run {:b [{:x 1}]} [{[:b {:p 1}] :*}]))))
+  (testing "whole QueryExpression"
+    (is (= {:a 1} (command-query-dsl/->query-run {:a 1} :*)))
+    (is (= {:a 1} (command-query-dsl/->query-run {:a 1} :*!))))
+  (testing ":* resolves resolvers on any depth, results stay data"
+    (is (= {:r {:resolve-fn-result 123}
+            :n {:deep [{:v 1} {:v {:resolve-fn-result 123}}]}}
+          (command-query-dsl/->query-run
+            {:r (command-query-dsl/resolve-fn nil (fn [_] {:resolve-fn-result 123}))
+             :n {:deep [{:v (command-query-dsl/resolve-fn nil (fn [_] 1))} {:v (command-query-dsl/resolve-fn nil (fn [_] {:resolve-fn-result 123}))}]}}
+            :*))))
+  (testing ":*! runs only the value itself, does not walk inside"
+    (is (let [m {:r (command-query-dsl/resolve-fn nil (fn [_] {:resolve-fn-result 123}))}]
+          (= m (command-query-dsl/->query-run m :*!)))))
+  (testing "unreachable key next to take-all still reports error"
+    (is (commando/failed? (:u (command-query-dsl/->query-run {:a 1} [{:u :*}]))))))

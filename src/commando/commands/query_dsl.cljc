@@ -19,21 +19,33 @@
                     {}))
     (conj coll obj)))
 
+(defn ^:private directive-resolve-all?
+  "QueryExpression directive `:*` (or `\"*\"`): run every resolver inside, project nothing."
+  [QueryExpression]
+  (or (= :* QueryExpression) (= "*" QueryExpression)))
+
+(defn ^:private directive-as-is?
+  "QueryExpression directive `:*!` (or `\"*!\"`): return the value as is, no traversal."
+  [QueryExpression]
+  (or (= :*! QueryExpression) (= "*!" QueryExpression)))
+
 (def ^:private QueryExpressionKeyMalli (malli/deref [:or :keyword :string]))
 (def ^:private QueryExpressionMalli
   (malli/deref
     [:schema
      {:registry
       {::QueryExpression
-       [:vector {:error/message "QueryExpression syntax exception"}
-        [:or
-         QueryExpressionKeyMalli
-         [:cat QueryExpressionKeyMalli :map]
-         [:map-of
-          [:or
-           QueryExpressionKeyMalli
-           [:cat QueryExpressionKeyMalli :map]]
-          [:ref ::QueryExpression]]]]}}
+       [:or
+        [:enum :* "*" :*! "*!"]
+        [:vector {:error/message "QueryExpression syntax exception"}
+         [:or
+          QueryExpressionKeyMalli
+          [:cat QueryExpressionKeyMalli :map]
+          [:map-of
+           [:or
+            QueryExpressionKeyMalli
+            [:cat QueryExpressionKeyMalli :map]]
+           [:ref ::QueryExpression]]]]]}}
      ::QueryExpression]))
 
 (defn ^:private QueryExpression->expand-first
@@ -241,7 +253,10 @@
 
 (defn ^:private trying-to-resolve [resolver QueryExpression QueryExpressionKeyProperties ->query-run internal-keys]
   (if (resolver? resolver)
-    (let [resolver_type (.-resolver_type resolver)
+    (let [;; result of a resolver is plain data: `:*` does not go inside of it
+          QueryExpression (if (directive-resolve-all? QueryExpression) :*! QueryExpression)
+          internal-keys (if (directive-resolve-all? internal-keys) :*! internal-keys)
+          resolver_type (.-resolver_type resolver)
           resolver_data (.-resolver_data resolver)]
       (case resolver_type
         ;; :instruction-qe not need to loop with ->query-run to obtain the next QueryExpression values
@@ -269,54 +284,80 @@
     (:default-value (.-resolver_data maybe-resolver))
     maybe-resolver))
 
+(declare ^:private resolve-all)
+
 (defn ->query-run
   [m QueryExpression]
-  (let [{:keys [expression-keys expression-values expression-props]} (QueryExpression->expand-first QueryExpression)]
-    (cond
+  (cond
 
-      (and (map? m) (commando/failed? m)) m
+    ;; `:*!` directive: take everything as is, no traversal
+    (directive-as-is? QueryExpression) m
 
-      (map? m)
-      (reduce (fn [acc k]
-                (if (contains? m k)
-                  ;; QE
-                  ;; [{[:key {:some-key-properties nil}]
-                  ;;   [:internal-key-1
-                  ;;    :internal-key-1]}]
-                  (let [key-properties (get expression-props k)
-                        internal-keys (get expression-values k)]
-                    (assoc acc k
-                      (if internal-keys
-                        ;; QE
-                        ;; [{:key
-                        ;;   [:internal-key-1
-                        ;;    :internal-key-1]}]
-                        (let [data (get m k)]
-                          (cond
-                            (map? data) (->query-run data internal-keys)
-                            (coll? data) (mapv #(trying-to-resolve % internal-keys key-properties ->query-run internal-keys) data)
-                            (resolver? data) (trying-to-resolve data internal-keys key-properties ->query-run internal-keys)
-                            :else data))
-                        ;; QE
-                        ;; [:key]
-                        (let [data (get m k)]
-                          (cond
-                            (map? data) (trying-to-value data)
-                            (coll? data) (mapv trying-to-value data)
-                            (resolver? data) (trying-to-value data)
-                            :else data)))))
-                  (assoc acc
-                    k
-                    {:status :failed
-                     :errors [{:message (str exception-message-header
-                                          "QueryExpression. Attribute '" k "' is unreachable.")}]})))
-        {}
-        expression-keys)
+    ;; `:*` directive: run every resolver inside, project nothing
+    (directive-resolve-all? QueryExpression) (resolve-all m)
 
-      (coll? m)
-      (mapv (fn [e] (->query-run e QueryExpression)) m)
+    (and (map? m) (commando/failed? m)) m
 
-      :else m)))
+    (map? m)
+    (let [{:keys [expression-keys expression-values expression-props]}
+          (QueryExpression->expand-first QueryExpression)]
+     (reduce (fn [acc k]
+               (if (contains? m k)
+                 ;; QE
+                 ;; [{[:key {:some-key-properties nil}]
+                 ;;   [:internal-key-1
+                 ;;    :internal-key-1]}]
+                 (let [key-properties (get expression-props k)
+                       internal-keys (get expression-values k)]
+                   (assoc acc k
+                     (if internal-keys
+                       ;; QE
+                       ;; [{:key
+                       ;;   [:internal-key-1
+                       ;;    :internal-key-1]}]
+                       (let [data (get m k)]
+                         (cond
+                           (map? data) (->query-run data internal-keys)
+                           (coll? data) (mapv #(trying-to-resolve % internal-keys key-properties ->query-run internal-keys) data)
+                           (resolver? data) (trying-to-resolve data internal-keys key-properties ->query-run internal-keys)
+                           :else data))
+                       ;; QE
+                       ;; [:key]
+                       (let [data (get m k)]
+                         (cond
+                           (map? data) (trying-to-value data)
+                           (coll? data) (mapv trying-to-value data)
+                           (resolver? data) (trying-to-value data)
+                           :else data)))))
+                 (assoc acc
+                   k
+                   {:status :failed
+                    :errors [{:message (str exception-message-header
+                                         "QueryExpression. Attribute '" k "' is unreachable.")}]})))
+       {}
+       expression-keys))
+
+    (coll? m)
+    (mapv (fn [e] (->query-run e QueryExpression)) m)
+
+    :else m))
+
+(defn ^:private resolve-all
+  "Walk maps/collections, run every Resolver found. Result of a Resolver is not
+   walked. Returns the same object when there is nothing to resolve."
+  [m]
+  (cond
+    (resolver? m) (trying-to-resolve m :*! nil ->query-run :*!)
+    (map? m) (reduce-kv (fn [acc k v]
+                          (let [v' (resolve-all v)]
+                            (if (identical? v v') acc (assoc acc k v'))))
+                        m m)
+    (vector? m) (reduce-kv (fn [acc i v]
+                             (let [v' (resolve-all v)]
+                               (if (identical? v v') acc (assoc acc i v'))))
+                           m m)
+    (coll? m) (mapv resolve-all m)
+    :else m))
 
 (defn ->>query-run [QueryExpression m] (->query-run m QueryExpression))
 
@@ -351,6 +392,17 @@
     Querying controlled by QueryExpression - custom DSL,
      what visually mention the EQL.
 
+  Syntax Terms
+    :key                  - take the value of the key
+    [:key {:p 1}]         - the same, with KeyProperties passed to the resolver
+    {:key [...]}          - join: apply nested QueryExpression to the value
+    {[:key {:p 1}] [...]} - join with KeyProperties
+    {:key :*}             - take-all: no projection, every resolver inside is
+                            run (result of a resolver stays plain data)
+    {:key :*!}            - take-all as is: no projection, no traversal; only
+                            the value itself is run if it is a resolver
+    Keys can be keywords or strings. Absent key => `{:status :failed ...}`.
+
   QueryExpression Syntax Example
      [:a0
       [:b0 {:b0props {}}]
@@ -361,7 +413,9 @@
           :b2]}]}
       {[:d0 {:d0props {}}]
        [:a1
-        :b1]}]
+        :b1]}
+      {:e :*}
+      {:f :*!}]
     or even with using strings
      [\"a0\"
       [\"b0\" {\"b0props\" {}}]
@@ -372,7 +426,9 @@
           \"b2\"]}]}
       {[\"d0\" {\"d0props\" {}}]
        [\"a1\"
-        \"b1\"]}]
+        \"b1\"]}
+      {\"e\" \"*\"}
+      {\"f\" \"*!\"}]
 
    Example
      (defmethod commando.commands.builtin/command-mutation :generate-password [_ _]
