@@ -241,10 +241,15 @@
                                     :d {:c (inc (+ y z))
                                         :f (inc (inc (+ y z)))}}}))))
 
+         :resolve-fn-data-only (command-query-dsl/resolve-fn
+                                 "Resolve Fn return internal structure as data"
+                                 (fn [{:keys [x]}]
+                                   {:commando/from ["THIS IS ONLY DATA"]}))
+
          :resolve-fn-error (command-query-dsl/resolve-fn
-                            "default value for resolve-fn"
-                            (fn [{:keys [_x]}]
-                              (throw (ex-info "Exception" {:error "no reason"}))))
+                             "default value for resolve-fn"
+                             (fn [{:keys [_x]}]
+                               (throw (ex-info "Exception" {:error "no reason"}))))
 
          :coll-resolve-fn (for [x (range 10)]
                             (command-query-dsl/resolve-fn
@@ -312,7 +317,8 @@
                 {:a {:b {:c 1}, :d {:c 0, :f -1}}}],
          :resolve-fn             "default value for resolve-fn",
          :resolve-instruction    "default value for resolve-instruction",
-         :resolve-instruction-qe "default value for resolve-instruction-qe"}
+         :resolve-instruction-qe "default value for resolve-instruction-qe"
+         :resolve-fn-data-only   {:commando/from ["THIS IS ONLY DATA"]}}
         (:instruction
          (commando/execute
            registry
@@ -326,7 +332,8 @@
              ;; data from resolvers
              :resolve-fn
              :resolve-instruction
-             :resolve-instruction-qe]})))
+             :resolve-instruction-qe
+             {:resolve-fn-data-only [:commando/from]}]})))
       "Returns defaults for queried data.")
 
     (is
